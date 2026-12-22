@@ -13,6 +13,10 @@ const sharp = require('sharp');
 const DATA_DIR = process.env.DATA_DIR || __dirname;
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+// Shared screensaver photo album — separate from item photos (uploads/) since these
+// aren't tied to any item id and are managed as a loose collection, not one-per-record.
+const SCREENSAVER_DIR = path.join(UPLOADS_DIR, 'screensaver');
+fs.mkdirSync(SCREENSAVER_DIR, { recursive: true });
 
 const ALLOWED_PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 // Buffered in memory (photos are capped at 5MB below) rather than written to disk as-is,
@@ -45,6 +49,25 @@ async function saveItemPhoto(id, file) {
     .jpeg({ quality: 82, mozjpeg: true })
     .toBuffer();
   fs.writeFileSync(path.join(UPLOADS_DIR, filename), resized);
+  return filename;
+}
+
+// Screensaver photos fill the whole screen (unlike item thumbnails), so they're kept
+// larger. Same GIF passthrough / JPEG-flatten split as item photos.
+async function saveScreensaverPhoto(file) {
+  const id = nanoid(10);
+  if (file.mimetype === 'image/gif') {
+    const filename = `${id}.gif`;
+    fs.writeFileSync(path.join(SCREENSAVER_DIR, filename), file.buffer);
+    return filename;
+  }
+  const filename = `${id}.jpg`;
+  const resized = await sharp(file.buffer)
+    .rotate()
+    .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 85, mozjpeg: true })
+    .toBuffer();
+  fs.writeFileSync(path.join(SCREENSAVER_DIR, filename), resized);
   return filename;
 }
 
@@ -497,6 +520,43 @@ app.post('/api/loans/:id/return', (req, res) => {
   if (loan.returnedAt) return res.status(400).json({ error: 'Loan already returned' });
   const updatedLoan = db.returnLoan(req.params.id, { returnedAt: new Date().toISOString() });
   res.json({ loan: updatedLoan });
+});
+
+// Shared screensaver photo album (one per deployment, not per item) — listed/uploaded/
+// deleted from UI settings, cycled through by the idle-screensaver overlay in app.js.
+function listScreensaverPhotos() {
+  return fs.readdirSync(SCREENSAVER_DIR)
+    .filter((name) => !name.startsWith('.'))
+    .sort()
+    .map((name) => ({ name, url: `/uploads/screensaver/${name}` }));
+}
+
+app.get('/api/screensaver', (req, res) => {
+  res.json(listScreensaverPhotos());
+});
+
+app.post('/api/screensaver/photos',
+  upload.array('photos', 30),
+  async (req, res) => {
+    if (!req.files || !req.files.length) return res.status(400).json({ error: 'No valid photos uploaded (allowed: JPEG, PNG, WEBP, GIF, max 5MB each)' });
+    for (const file of req.files) {
+      await saveScreensaverPhoto(file);
+    }
+    res.json(listScreensaverPhotos());
+  },
+  (err, req, res, next) => {
+    res.status(400).json({ error: err.message || 'Upload failed' });
+  }
+);
+
+app.delete('/api/screensaver/photos/:name', (req, res) => {
+  // basename strips any path segments — the param is attacker-controlled input used
+  // directly in a filesystem path, so this must hold even though nothing in the UI
+  // would normally send anything but a bare filename.
+  const name = path.basename(req.params.name);
+  const target = path.join(SCREENSAVER_DIR, name);
+  if (fs.existsSync(target)) fs.unlinkSync(target);
+  res.json(listScreensaverPhotos());
 });
 
 function startServer(port) {

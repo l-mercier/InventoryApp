@@ -194,9 +194,26 @@
         </label>
       </div>
 
+      <label><input id="settingsScreensaver" type="checkbox"> Screensaver when idle</label>
+      <div id="settingsScreensaverOptions" class="backdrop-options hidden">
+        <label>Idle delay (seconds) · <span id="settingsScreensaverDelayOut">60</span>
+          <input id="settingsScreensaverDelay" type="range" min="10" max="600" step="5" value="60">
+        </label>
+        <label>Album (shared with everyone using this app)
+          <div id="screensaverGallery" class="media-grid"></div>
+        </label>
+        <label class="drop">Drop or choose photos to add
+          <input id="settingsScreensaverFile" type="file" accept=".gif,.png,.jpg,.jpeg,.webp" multiple hidden>
+        </label>
+      </div>
+
       <div class="actions">
         <button id="settingsViewClose">Close</button>
       </div>
+    </div>
+
+    <div id="screensaverOverlay" class="screensaver hidden" aria-hidden="true">
+      <img id="screensaverImg" alt="">
     </div>
 
     <div id="typesView" class="modal hidden">

@@ -71,6 +71,14 @@ const settingsContrastOut = document.getElementById('settingsContrastOut');
 const settingsMediaDefault = document.getElementById('settingsMediaDefault');
 const settingsMediaCustom = document.getElementById('settingsMediaCustom');
 const settingsMediaFile = document.getElementById('settingsMediaFile');
+const settingsScreensaver = document.getElementById('settingsScreensaver');
+const settingsScreensaverOptions = document.getElementById('settingsScreensaverOptions');
+const settingsScreensaverDelay = document.getElementById('settingsScreensaverDelay');
+const settingsScreensaverDelayOut = document.getElementById('settingsScreensaverDelayOut');
+const settingsScreensaverFile = document.getElementById('settingsScreensaverFile');
+const screensaverGallery = document.getElementById('screensaverGallery');
+const screensaverOverlay = document.getElementById('screensaverOverlay');
+const screensaverImg = document.getElementById('screensaverImg');
 const menuLogout = document.getElementById('menuLogout');
 const typesView = document.getElementById('typesView');
 const typesList = document.getElementById('typesList');
@@ -903,6 +911,133 @@ if (settingsMediaFile) {
     settingsMediaFile.value = '';
   });
 }
+
+// --- Idle screensaver: a shared photo album (server-side, everyone using the app sees
+// the same photos) cycled full-screen after N seconds of no mouse/keyboard/touch
+// activity. Enabled state and the idle delay are per-browser, like the rest of UI
+// settings; the album itself lives on the server. ---
+let screensaverPhotos = [];
+let screensaverEnabled = false;
+let screensaverDelaySec = 60;
+let screensaverInterval = null;
+let screensaverIndex = 0;
+let lastActivityAt = Date.now();
+
+function renderScreensaverGallery() {
+  if (!screensaverGallery) return;
+  if (!screensaverPhotos.length) {
+    screensaverGallery.innerHTML = '<div class="screensaver-empty">No photos yet — add some below.</div>';
+    return;
+  }
+  screensaverGallery.innerHTML = screensaverPhotos.map((p) => `
+    <div class="screensaver-photo" data-name="${p.name}">
+      <img src="${p.url}" alt="">
+      <button type="button" class="screensaver-photo-del" data-name="${p.name}" aria-label="Remove photo">✕</button>
+    </div>
+  `).join('');
+}
+
+async function loadScreensaverPhotos() {
+  try {
+    screensaverPhotos = await api('/api/screensaver');
+  } catch (e) { console.warn('Could not load screensaver album', e); }
+  renderScreensaverGallery();
+}
+
+if (screensaverGallery) {
+  screensaverGallery.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.screensaver-photo-del');
+    if (!btn) return;
+    const name = btn.dataset.name;
+    try {
+      screensaverPhotos = await api(`/api/screensaver/photos/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      renderScreensaverGallery();
+    } catch (err) { alert('Could not remove this photo'); }
+  });
+}
+
+if (settingsScreensaverFile) {
+  settingsScreensaverFile.addEventListener('change', async () => {
+    const files = settingsScreensaverFile.files;
+    if (!files || !files.length) return;
+    const formData = new FormData();
+    for (const f of files) formData.append('photos', f);
+    try {
+      screensaverPhotos = await api('/api/screensaver/photos', { method: 'POST', body: formData });
+      renderScreensaverGallery();
+    } catch (err) { alert('Could not upload one or more photos'); }
+    settingsScreensaverFile.value = '';
+  });
+}
+
+function showScreensaver() {
+  if (!screensaverOverlay || !screensaverImg || !screensaverPhotos.length) return;
+  if (!screensaverOverlay.classList.contains('hidden')) return;
+  screensaverIndex = Math.floor(Math.random() * screensaverPhotos.length);
+  screensaverImg.src = screensaverPhotos[screensaverIndex].url;
+  screensaverImg.classList.remove('visible');
+  screensaverOverlay.classList.remove('hidden');
+  requestAnimationFrame(() => requestAnimationFrame(() => screensaverImg.classList.add('visible')));
+  if (screensaverInterval) clearInterval(screensaverInterval);
+  screensaverInterval = setInterval(() => {
+    if (screensaverPhotos.length < 2) return;
+    screensaverImg.classList.remove('visible');
+    setTimeout(() => {
+      let next = Math.floor(Math.random() * screensaverPhotos.length);
+      if (next === screensaverIndex) next = (next + 1) % screensaverPhotos.length;
+      screensaverIndex = next;
+      screensaverImg.src = screensaverPhotos[screensaverIndex].url;
+      screensaverImg.classList.add('visible');
+    }, 700);
+  }, 9000);
+}
+
+function hideScreensaver() {
+  if (!screensaverOverlay || screensaverOverlay.classList.contains('hidden')) return;
+  screensaverOverlay.classList.add('hidden');
+  if (screensaverInterval) { clearInterval(screensaverInterval); screensaverInterval = null; }
+}
+
+function noteActivity() {
+  lastActivityAt = Date.now();
+  hideScreensaver();
+}
+['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel', 'scroll'].forEach((evt) => {
+  document.addEventListener(evt, noteActivity, { passive: true });
+});
+setInterval(() => {
+  if (!screensaverEnabled || !screensaverPhotos.length) return;
+  if (Date.now() - lastActivityAt >= screensaverDelaySec * 1000) showScreensaver();
+}, 2000);
+
+if (settingsScreensaver) {
+  settingsScreensaver.addEventListener('change', () => {
+    screensaverEnabled = settingsScreensaver.checked;
+    if (settingsScreensaverOptions) settingsScreensaverOptions.classList.toggle('hidden', !screensaverEnabled);
+    try { localStorage.setItem('uiScreensaverEnabled', screensaverEnabled ? '1' : '0'); } catch (e) { /* ignore */ }
+    if (!screensaverEnabled) hideScreensaver();
+    lastActivityAt = Date.now();
+  });
+}
+if (settingsScreensaverDelay) {
+  settingsScreensaverDelay.addEventListener('input', () => {
+    screensaverDelaySec = Number(settingsScreensaverDelay.value);
+    if (settingsScreensaverDelayOut) settingsScreensaverDelayOut.textContent = String(screensaverDelaySec);
+    try { localStorage.setItem('uiScreensaverDelay', String(screensaverDelaySec)); } catch (e) { /* ignore */ }
+  });
+}
+
+(function initScreensaver() {
+  try {
+    screensaverEnabled = localStorage.getItem('uiScreensaverEnabled') === '1';
+    screensaverDelaySec = Number(localStorage.getItem('uiScreensaverDelay')) || 60;
+  } catch (e) { /* ignore */ }
+  if (settingsScreensaver) settingsScreensaver.checked = screensaverEnabled;
+  if (settingsScreensaverOptions) settingsScreensaverOptions.classList.toggle('hidden', !screensaverEnabled);
+  if (settingsScreensaverDelay) settingsScreensaverDelay.value = screensaverDelaySec;
+  if (settingsScreensaverDelayOut) settingsScreensaverDelayOut.textContent = String(screensaverDelaySec);
+  loadScreensaverPhotos();
+})();
 
 if (typesAddForm) {
   typesAddForm.addEventListener('submit', async (e) => {
